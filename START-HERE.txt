@@ -1,0 +1,50 @@
+# 降本项目管理系统 · GitHub Pages 上传包  v1.1
+#
+# v1.1 修订（如果你之前用 v1.0 建表报错，请直接用这一版重来）：
+# - 建表脚本改为「先建表、再建函数、权限逐条静态语句」，不再依赖 search_path；
+#   成功标志：Run 之后 Results 区出现一行「建表完成 | 业务表 11 | 权限策略 44 | …」。
+# - 补上显式 GRANT、普通用户不能自己改角色、建表前已注册的账号自动补档案。
+# - 前端修复：新增记录（带编号）现在能正确保存、保存后表格立即刷新、
+#   管理员可以正常修改用户角色；错误提示改成人话（编号重复/没有权限/连不上等）。
+
+目录结构（index.html、assets、downloads 必须在同一级，不要再套一层文件夹）：
+
+```
+仓库 gh-pages 分支（根目录）
+├── index.html              正式版入口（需要登录，数据存 Supabase）
+├── demo.html               演示模式（内置示例数据，无需登录，可先看效果）
+├── guide.html              配置与部署指南（三步：建表 → 填配置 → 上传）
+├── supabase-config.js      【需要你填写】Supabase 项目地址和 anon key
+├── START-HERE.txt          本文件
+├── .nojekyll               让 GitHub Pages 原样发布以点开头的文件
+├── assets/
+│   ├── app.js              应用代码
+│   ├── demo-data.js        演示数据
+│   ├── style.css           样式
+│   ├── supabase.js         Supabase 客户端（已内置，无需联网加载 CDN）
+│   └── supabase-js.LICENSE
+└── downloads/
+    └── CostReduction_Supabase_Schema.sql   建表脚本（含表、权限、字典种子）
+```
+
+## 三步上线
+
+第 1 步（Supabase）：登录 https://supabase.com/dashboard → 新建项目 → 左侧 SQL Editor →
+  把 downloads/CostReduction_Supabase_Schema.sql 的全部内容粘贴进去 → Run。
+  再到 Authentication → Providers → Email，保留 Confirm email（注册需邮件确认）。
+  另到 Authentication → URL Configuration，把 Site URL 设为
+  https://devinlin2022.github.io/procurement_project_management/
+  并把同一地址（或末尾加 /**）加入 Redirect URLs，否则确认邮件会跳到 localhost。
+
+第 2 步（配置）：打开 supabase-config.js，把 url 和 anonKey 换成你项目的值
+  （Project Settings → API → Project URL / anon public key）。
+
+第 3 步（GitHub）：仓库 → Settings → Pages → Source 选 "Deploy from a branch" → 分支 gh-pages、目录 / (root) → Save。
+  然后把本文件夹内的全部内容上传到 gh-pages 分支根目录（包含 assets 和 downloads 两个文件夹，不要上传 zip）。
+  1~2 分钟后打开 https://你的用户名.github.io/仓库名/ 即可。
+
+## 第一次登录
+- 打开网站 → 点"注册" → 第一个注册的账号自动成为管理员（admin）
+- 其他同事注册后默认是"只读"（viewer），由管理员在"字典与用户 → 用户"里改为 editor（下属填报）或 finance（财务确认）
+
+详细说明和常见问题见 guide.html。
