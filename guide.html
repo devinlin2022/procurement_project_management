@@ -3,96 +3,101 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>配置与部署指南 · 降本项目管理系统</title>
-<link rel="stylesheet" href="assets/style.css">
+<title>v2.0 升级与使用指南 · 降本项目管理系统</title>
+<link rel="stylesheet" href="assets/style.css?v=2.0.0">
 </head>
 <body>
 <div class="guide">
-  <h1>降本项目管理系统 · 配置与部署指南</h1>
-  <p class="muted">三步上线：Supabase 建表 → 填写配置 → 上传到 GitHub Pages。预计 15 分钟。</p>
+  <h1>降本项目管理系统 · v2.0 升级与使用指南</h1>
+  <p class="muted">正式版：账号独立、空白初始化、流程化处理、VMI 私有附件。演示数据只存在于 demo.html。</p>
 
-  <h2>整体结构</h2>
+  <h2>已有 v1.1 用户：必须先升级数据库</h2>
+  <p><b>先执行 SQL，再使用 v2 网页。</b>否则页面会提示数据库缺少 owner_id 或附件字段。</p>
+  <ol>
+    <li>打开 Supabase → <b>SQL Editor</b> → New query。</li>
+    <li>完整复制 <code>downloads/CostReduction_Upgrade_v2.sql</code> → <b>Run</b>。不要只执行选中的几行。</li>
+    <li>成功标志：Results 显示 <b>「升级完成 v2.0」</b>，私有附件桶与 4 条附件权限策略均为 1 / 4。</li>
+    <li>回到正式网页，按 Ctrl + F5 强制刷新并重新登录。</li>
+  </ol>
   <table>
-    <tr><th>部分</th><th>由谁负责</th><th>作用</th></tr>
-    <tr><td>GitHub Pages（本文件夹）</td><td>你</td><td>托管网页，所有同事用浏览器访问，无需安装</td></tr>
-    <tr><td>Supabase</td><td>你</td><td>数据库 + 登录账号 + 行级权限（谁能看、谁能改）</td></tr>
-    <tr><td>浏览器</td><td>同事</td><td>上级看板只读；下属填报；财务确认</td></tr>
+    <tr><th>升级动作</th><th>说明</th></tr>
+    <tr><td>自动备份</td><td>首次执行把原 9 张业务表保存到 <code>public.v1_business_backup</code>，仅供 SQL 管理员恢复，网页用户无权读取；重复执行不会重复备份。</td></tr>
+    <tr><td>清除系统示例</td><td>只按精确编号删除 CR-001～CR-012、VMI-001～002、8 个示例 Milkrun 批次及 SUP-001～005；不模糊删除其他编号。</td></tr>
+    <tr><td>保留数据归属</td><td>保留下来的旧数据归属最早的管理员；没有管理员时归属最早注册用户。</td></tr>
+    <tr><td>账号独立</td><td>业务主键改为「账号 + 编号」，不同账号可以各自使用 CR-001、SUP-001 等相同编号。</td></tr>
   </table>
 
-  <h2>第 1 步：Supabase 建表</h2>
+  <h2>全新 Supabase 项目</h2>
   <ol>
-    <li>打开 <a href="https://supabase.com/dashboard" target="_blank" rel="noopener">supabase.com/dashboard</a>，新建一个项目（Region 选 Singapore 或 Northeast Asia 延迟较低）。</li>
-    <li>左侧菜单 <b>SQL Editor</b> → New query → 把 <code>downloads/CostReduction_Supabase_Schema.sql</code> 的<b>全部内容</b>粘贴进去 → <b>Run</b>（只跑一次，不要只运行选中的几行）。成功标志：下方 Results 区出现一行 <b>「建表完成 | 业务表 11 | 权限策略 44 | … | 注册触发器 1」</b>。如果之前跑过旧脚本报错，直接用新脚本整份覆盖后重跑即可——脚本是整体事务，失败会自动回滚，库里不会留半成品，重复执行也安全。</li>
-    <li>左侧菜单 <b>Authentication → Providers → Email</b>：当前已开启邮件确认（<b>Confirm email</b>），注册后会收到确认邮件，点链接后才完成注册。若团队内部想免邮件确认，可关闭此项。</li>
-    <li><b>重要：让邮件链接回到本系统，而不是 localhost。</b>进入 <b>Authentication → URL Configuration</b>：把 <b>Site URL</b> 设为 <code>https://devinlin2022.github.io/procurement_project_management/</code>；在 <b>Redirect URLs</b> 里新增同一条（可用 <code>https://devinlin2022.github.io/procurement_project_management/**</code>）。网页注册时已自动带上本站地址作为回跳地址。</li>
-    <li>（可选）脚本最后一节预置了 12 个示例 CR 项目和对应物料。若想从空白开始，删除脚本第 6 节后再执行。</li>
+    <li>在 SQL Editor 完整执行 <code>downloads/CostReduction_Supabase_Schema.sql</code>。</li>
+    <li>成功标志为 <b>「建表完成 v2.0」</b>，正式项目数为 0、字典 49 条、私有附件桶 1 个。</li>
+    <li>打开 <code>supabase-config.js</code>，填写 Project URL 与 publishable / anon public key。不要在前端放 service_role 密钥。</li>
   </ol>
 
-  <h2>第 2 步：填写配置</h2>
-  <p>打开 <code>supabase-config.js</code>，替换两项：</p>
-  <pre><code>window.SUPABASE_CONFIG = {
-  url: "https://abcdwxyz.supabase.co",      // Project Settings → API → Project URL
-  anonKey: "eyJhbGciOi..."                   // Project Settings → API → anon public
-};</code></pre>
-  <p>只需要 <b>anon public</b> 这一把钥匙，它本来就是公开的。绝对不要把 <code>service_role</code> 密钥写进网页。</p>
-
-  <h2>第 3 步：上传到 GitHub Pages</h2>
+  <h2>邮件确认与部署地址</h2>
   <ol>
-    <li>先解压上传包，<b>不要直接上传 zip</b>。</li>
-    <li>打开仓库 → 切换到 <code>gh-pages</code> 分支 → <b>Add file → Upload files</b> → 把本文件夹里的<b>所有内容</b>（含 <code>assets</code>、<code>downloads</code> 两个文件夹和 <code>.nojekyll</code>）一起拖进去 → Commit changes。</li>
-    <li>仓库 <b>Settings → Pages</b>：Source 选 <i>Deploy from a branch</i>，分支 <code>gh-pages</code>，目录 <code>/ (root)</code> → Save。</li>
-    <li>1~2 分钟后访问 <code>https://devinlin2022.github.io/procurement_project_management/</code>。先打开 <code>demo.html</code> 可以不登录直接体验。</li>
+    <li>Supabase → <b>Authentication → Providers → Email</b>：保留 <b>Confirm email</b>，注册后点邮件链接完成确认。</li>
+    <li><b>Authentication → URL Configuration</b>：Site URL 设为 <code>https://devinlin2022.github.io/procurement_project_management/</code>。</li>
+    <li>Redirect URLs 加入同一地址，或使用 <code>https://devinlin2022.github.io/procurement_project_management/**</code>。网页注册请求也会自动带上当前部署页地址，不再回跳 localhost。</li>
+    <li>GitHub 仓库使用 <code>gh-pages</code> 分支根目录，Settings → Pages 选择 Deploy from a branch / gh-pages / (root)。</li>
   </ol>
-  <p>正确的目录结构：<code>index.html</code>、<code>assets/</code>、<code>downloads/</code> 必须在同一级，不要再套一层文件夹。</p>
+  <p>正式入口：<a href="https://devinlin2022.github.io/procurement_project_management/">https://devinlin2022.github.io/procurement_project_management/</a><br>演示入口：<a href="demo.html">demo.html</a>（localStorage，不影响正式数据）。</p>
 
-  <h2>第 4 步：账号与角色</h2>
+  <h2>v2.0 的关键变化</h2>
   <table>
-    <tr><th>角色</th><th>谁能看</th><th>能做什么</th><th>怎么获得</th></tr>
-    <tr><td>admin 系统管理员</td><td>全部</td><td>所有操作，含删除、改用户角色、改字典</td><td>第一个注册的账号自动成为 admin</td></tr>
-    <tr><td>editor 下属填报</td><td>全部</td><td>新增/编辑项目、物料、供应商、Should Cost、Milkrun、VMI、里程碑、季度金额（不能填 Implemented）</td><td>由 admin 在「字典与用户 → 用户」中设置</td></tr>
-    <tr><td>finance 财务确认</td><td>全部</td><td>编辑季度金额（含 Implemented、确认人、确认日期）</td><td>同上</td></tr>
-    <tr><td>viewer 上级只读</td><td>全部</td><td>只读 + 导出 CSV</td><td>注册后的默认角色</td></tr>
+    <tr><th>功能</th><th>使用方式</th></tr>
+    <tr><td>空白正式账号</td><td>新账号的业务 KPI 和表格从 0 开始；字典是全局配置，不属于示例业务数据。</td></tr>
+    <tr><td>固定操作列</td><td>所有表格最左侧的「操作」列固定可见，编辑、删除和快捷动作不必先横向滚到末尾。</td></tr>
+    <tr><td>看板直接处理</td><td>项目行可编辑/删除；待办区可直接补充责任信息、完成里程碑、登记到货、处理 VMI 预警、补 Should Cost、财务确认。</td></tr>
+    <tr><td>里程碑</td><td>使用四步模板建行；行内「完成」写入实际日期，「重开」清空实际日期。</td></tr>
+    <tr><td>Milkrun</td><td>行内「到货」写入当前时间，自动计算准点或延误；实际成本与原因通过编辑补充。</td></tr>
+    <tr><td>Should Cost</td><td>在物料供应商行内点 +SC，自动带关联 ID 和下一版本号。</td></tr>
+    <tr><td>季度金额</td><td>admin / finance 可点「财务确认」，写入确认人与日期；editor 无法绕过页面修改财务专用字段。</td></tr>
+    <tr><td>VMI 协议附件</td><td>行内「附件」上传或替换；点击附件文件名下载。支持 PDF、Word、Excel、图片、ZIP，正式版单文件不超过 10MB。</td></tr>
   </table>
-  <p>权限由 Supabase 的行级安全策略（RLS）在数据库端强制执行，即使有人绕过网页直接调用接口也会被拒绝。</p>
 
-  <h2>填报顺序</h2>
+  <h2>账号与数据边界</h2>
+  <table>
+    <tr><th>角色</th><th>业务数据范围</th><th>权限</th></tr>
+    <tr><td>admin</td><td>本人账号的数据</td><td>业务增改删、用户角色、全局字典、财务确认、附件管理</td></tr>
+    <tr><td>editor</td><td>本人账号的数据</td><td>业务新增/编辑与快捷执行，不可删除，不可修改财务专用字段</td></tr>
+    <tr><td>finance</td><td>本人账号的数据</td><td>季度金额编辑与财务确认</td></tr>
+    <tr><td>viewer</td><td>本人账号的数据</td><td>只读与 CSV 导出</td></tr>
+  </table>
+  <p>第一个注册账号自动成为 admin；其他账号默认 viewer，由 admin 在「字典与用户 → 用户」调整。非 admin 只能读取自己的用户档案。</p>
+  <p><b>注意：</b>v2 按本次要求实现“每个账号独立数据”。因此不同账号之间不是共享台账，上级账号不会自动看到下属账号的数据；如需多人在同一台账协作，应后续增加团队工作区与成员授权，而不是共享登录密码。</p>
+
+  <h2>推荐业务流程</h2>
   <ol>
-    <li>「项目主表」建 CR 项目：填负责人、计划开始/完成日期、状态、目标年化降本。</li>
-    <li>「物料表」为项目添加物料：年需求量、基线价、目标价（无供应商测算时）。</li>
-    <li>「字典与用户 → 供应商主数据」添加供应商编码和名称（建议与 SAP 一致）。</li>
-    <li>「物料供应商」建立关联：角色、份额、送货方式。</li>
-    <li>按需在「Should Cost」「Milkrun 批次」「VMI 协议」录入执行层数据；Should Cost 有数据后，物料的目标价会自动按份额加权。</li>
-    <li>「里程碑」点「为项目生成四步模板」，填计划日期和负责人。</li>
-    <li>「季度金额」按季度填三态金额；财务确认 Implemented 后填确认人与日期；可一键导出 FTG 格式。</li>
+    <li>创建 CR 项目，填写降本类型、策略、负责人和开始/完成日期。</li>
+    <li>创建物料、供应商，并建立「物料 × 供应商」关联。</li>
+    <li>录入 Should Cost 形成目标价；需要执行管理时增加 Milkrun 批次或 VMI 协议。</li>
+    <li>为项目生成四步里程碑，责任人按行内快捷动作反馈，异常进入看板待办。</li>
+    <li>按季度维护 Potential / Firm / Implemented，完成财务确认并导出 FTG CSV。</li>
   </ol>
 
-  <h2>与 SAP / FTG 的衔接</h2>
+  <h2>VMI 附件安全</h2>
   <ul>
-    <li>VMI 协议表记录 SAP 计划协议号；寄售库存、411 K 消耗、MRKO 结算数据目前手工填「当前寄售库存」，后续可由 IT 通过 Supabase 函数从 SAP 抽取。</li>
-    <li>「季度金额 → 导出 FTG 格式」生成与现有 FTG 系统字段一致的 CSV（Master Project ID、Child Plant、Calendar Year/Quarter、三态金额、Initiated by 等）。</li>
+    <li>Supabase Storage 桶 <code>vmi-agreements</code> 为私有桶，不使用公开永久链接。</li>
+    <li>对象路径为 <code>账号UUID / 协议ID / 随机文件名</code>；数据库和 Storage RLS 都限制为当前账号。</li>
+    <li>替换附件会先保存新文件和新元数据，再清理旧文件；移除附件保留 VMI 协议记录。</li>
+    <li>演示模式限制 2MB，文件只保存在当前浏览器 localStorage，不上传 Supabase。</li>
   </ul>
 
   <h2>常见问题</h2>
   <table>
     <tr><th>现象</th><th>处理</th></tr>
-    <tr><td>SQL Editor 报 <code>function fn_role() does not exist</code> 或 <code>relation "public.profiles" does not exist</code></td><td>v1.0 脚本把角色函数建在了 profiles 表之前，已在 v1.1 修复（先建表、再建函数、权限策略改为逐条静态语句）。整份替换后重新 Run 即可，不需要点「Debug with Assistant」逐条改</td></tr>
-    <tr><td>打开首页提示"尚未配置 Supabase"</td><td><code>supabase-config.js</code> 还是占位值，按第 2 步填写后刷新</td></tr>
-    <tr><td>登录后提示"用户档案不存在"</td><td>建表脚本没执行或触发器缺失：到 SQL Editor 重新执行一遍脚本，再退出重新登录</td></tr>
-    <tr><td>注册确认邮件里的链接打开是 localhost</td><td>到 Supabase → Authentication → URL Configuration，把 Site URL 和 Redirect URLs 都设为本系统地址 <code>https://devinlin2022.github.io/procurement_project_management/</code>；v1.1 起注册请求会自动带回跳地址</td></tr>
-    <tr><td>注册后提示去邮箱确认</td><td>这是当前要求的正常流程：去邮箱点确认链接，回到本系统后即已登录；若收不到邮件，先看垃圾邮件，并检查上面 URL 配置</td></tr>
-    <tr><td>保存时报 "new row violates row-level security"</td><td>当前账号是 viewer，请管理员把你的角色改为 editor 或 finance</td></tr>
-    <tr><td>看不到「字典与用户」菜单</td><td>只有 admin 能看到，属正常</td></tr>
-    <tr><td>网页打开是空白或样式错乱</td><td>检查 <code>assets/</code> 文件夹是否与 <code>index.html</code> 在同一级目录</td></tr>
-    <tr><td>想清空演示数据</td><td>演示模式右上角「重置演示数据」；它不影响 Supabase 里的正式数据</td></tr>
+    <tr><td>提示缺少 owner_id / attachment_path / PGRST204</td><td>数据库仍是 v1.x。先执行 Upgrade_v2.sql，再 Ctrl+F5 刷新；必要时在 Supabase Settings → API 重新加载 schema。</td></tr>
+    <tr><td>新账号没有新增按钮</td><td>默认角色是 viewer，请 admin 改为 editor 或 finance。</td></tr>
+    <tr><td>登录后看不到其他账号的项目</td><td>这是 v2 的账号隔离设计，不是数据丢失。</td></tr>
+    <tr><td>VMI 上传提示权限不足</td><td>确认已执行 v2 SQL、账号角色可编辑、文件不超过 10MB，并检查私有桶与 4 条 storage 策略是否存在。</td></tr>
+    <tr><td>注册邮件跳到 localhost</td><td>按上方 URL Configuration 同时设置 Site URL 与 Redirect URLs。</td></tr>
+    <tr><td>GitHub 上看不到网页文件</td><td>切换到 gh-pages 分支，而不是默认 main 分支。</td></tr>
   </table>
 
-  <h2>升级与维护</h2>
-  <ul>
-    <li>改页面：替换 <code>assets/</code> 下文件后重新上传即可，无需改数据库。</li>
-    <li>改表结构：在 SQL Editor 执行 <code>alter table</code>，再同步修改 <code>assets/app.js</code> 里的列定义。</li>
-    <li>备份数据：Supabase 控制台 → Database → Backups 每日自动备份；也可在各页点「导出 CSV」。</li>
-  </ul>
-  <p class="muted" style="margin-top:28px">版本 v1.1 · 建表脚本与前端均已在本地 PostgreSQL 17 + 无头浏览器中做过端到端校验 · 配套文件：《降本项目管理系统设计文档.docx》《降本管理系统模板_v1.xlsx》</p>
+  <h2>文件与校验</h2>
+  <p>目录必须保持 <code>index.html</code>、<code>assets/</code>、<code>downloads/</code> 同级，不要再套一层文件夹。完整 SQL、升级 SQL 均已做 PostgreSQL 17 全新安装、重复执行和真实 v1.1 升级验证；前端已做空白注册、账号隔离、CRUD、快捷动作及实际上传/下载浏览器验证。</p>
+  <p class="muted" style="margin-top:28px">版本 v2.0 · 正式业务数据与演示数据完全分离 · 配套《降本项目管理系统设计文档.docx》《降本管理系统模板_v1.xlsx》</p>
 </div>
 </body>
 </html>

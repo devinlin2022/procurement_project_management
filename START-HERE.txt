@@ -1,50 +1,72 @@
-# 降本项目管理系统 · GitHub Pages 上传包  v1.1
+# 降本项目管理系统 · GitHub Pages 上传包  v2.0
 #
-# v1.1 修订（如果你之前用 v1.0 建表报错，请直接用这一版重来）：
-# - 建表脚本改为「先建表、再建函数、权限逐条静态语句」，不再依赖 search_path；
-#   成功标志：Run 之后 Results 区出现一行「建表完成 | 业务表 11 | 权限策略 44 | …」。
-# - 补上显式 GRANT、普通用户不能自己改角色、建表前已注册的账号自动补档案。
-# - 前端修复：新增记录（带编号）现在能正确保存、保存后表格立即刷新、
-#   管理员可以正常修改用户角色；错误提示改成人话（编号重复/没有权限/连不上等）。
+# 正式版：每个账号独立、空白初始化，不自动载入任何示例 CR 数据。
+# 演示版：完整示例只存在 demo.html / 浏览器 localStorage，与 Supabase 隔离。
+# 新功能：固定操作列、看板直接编辑、待办快捷处理、里程碑完成、Milkrun 到货、
+#         财务确认、物料供应商 +SC、VMI 协议私有附件上传与下载。
 
-目录结构（index.html、assets、downloads 必须在同一级，不要再套一层文件夹）：
+## 已有 v1.1 用户（本次必须做）
+
+1. 先进入 Supabase → SQL Editor → New query。
+2. 完整执行 downloads/CostReduction_Upgrade_v2.sql，成功后应看到「升级完成 v2.0」。
+3. 再上传本包并刷新网页。不要只更新前端而不升级数据库。
+
+升级脚本首次运行会把旧 9 张业务表备份到 public.v1_business_backup。
+它只按精确编号移除系统示例 CR-001～012、VMI-001～002、8 个 Milkrun 示例批次、
+SUP-001～005；其他保留数据归属最早管理员。重复执行不会重复备份。
+
+## 全新 Supabase 项目
+
+完整执行 downloads/CostReduction_Supabase_Schema.sql。
+成功标志：「建表完成 v2.0」，正式项目数 0、字典 49、私有附件桶 1、附件策略 4。
+
+## 目录结构
 
 ```
 仓库 gh-pages 分支（根目录）
-├── index.html              正式版入口（需要登录，数据存 Supabase）
-├── demo.html               演示模式（内置示例数据，无需登录，可先看效果）
-├── guide.html              配置与部署指南（三步：建表 → 填配置 → 上传）
-├── supabase-config.js      【需要你填写】Supabase 项目地址和 anon key
-├── START-HERE.txt          本文件
-├── .nojekyll               让 GitHub Pages 原样发布以点开头的文件
+├── index.html                         正式版（Supabase 登录，账号独立空白数据）
+├── demo.html                          演示版（完整示例，localStorage）
+├── guide.html                         v2 升级、配置、角色、流程与故障指南
+├── supabase-config.js                 Supabase URL + publishable/anon key
+├── START-HERE.txt                     本文件
+├── .nojekyll
 ├── assets/
-│   ├── app.js              应用代码
-│   ├── demo-data.js        演示数据
-│   ├── style.css           样式
-│   ├── supabase.js         Supabase 客户端（已内置，无需联网加载 CDN）
+│   ├── app.js                         v2 应用与流程动作
+│   ├── demo-data.js                   完整演示数据
+│   ├── style.css                      固定操作列、待办与附件样式
+│   ├── supabase.js                    本地 Supabase 客户端
 │   └── supabase-js.LICENSE
 └── downloads/
-    └── CostReduction_Supabase_Schema.sql   建表脚本（含表、权限、字典种子）
+    ├── CostReduction_Supabase_Schema.sql  全新 v2 建表脚本
+    └── CostReduction_Upgrade_v2.sql       v1.x → v2 升级脚本
 ```
 
-## 三步上线
+index.html、assets、downloads 必须同级，不要再套一层文件夹。
 
-第 1 步（Supabase）：登录 https://supabase.com/dashboard → 新建项目 → 左侧 SQL Editor →
-  把 downloads/CostReduction_Supabase_Schema.sql 的全部内容粘贴进去 → Run。
-  再到 Authentication → Providers → Email，保留 Confirm email（注册需邮件确认）。
-  另到 Authentication → URL Configuration，把 Site URL 设为
-  https://devinlin2022.github.io/procurement_project_management/
-  并把同一地址（或末尾加 /**）加入 Redirect URLs，否则确认邮件会跳到 localhost。
+## 邮件与网站设置
 
-第 2 步（配置）：打开 supabase-config.js，把 url 和 anonKey 换成你项目的值
-  （Project Settings → API → Project URL / anon public key）。
+Supabase → Authentication → Providers → Email：保留 Confirm email。
+Authentication → URL Configuration：
+  Site URL = https://devinlin2022.github.io/procurement_project_management/
+  Redirect URLs 加入同一地址（或末尾 /**）。
 
-第 3 步（GitHub）：仓库 → Settings → Pages → Source 选 "Deploy from a branch" → 分支 gh-pages、目录 / (root) → Save。
-  然后把本文件夹内的全部内容上传到 gh-pages 分支根目录（包含 assets 和 downloads 两个文件夹，不要上传 zip）。
-  1~2 分钟后打开 https://你的用户名.github.io/仓库名/ 即可。
+GitHub → Settings → Pages：Deploy from a branch / gh-pages / (root)。
+正式网址：https://devinlin2022.github.io/procurement_project_management/
+演示网址：https://devinlin2022.github.io/procurement_project_management/demo.html
 
-## 第一次登录
-- 打开网站 → 点"注册" → 第一个注册的账号自动成为管理员（admin）
-- 其他同事注册后默认是"只读"（viewer），由管理员在"字典与用户 → 用户"里改为 editor（下属填报）或 finance（财务确认）
+## 使用顺序
 
-详细说明和常见问题见 guide.html。
+CR 项目 → 物料 / 供应商 → 物料×供应商 → Should Cost / Milkrun / VMI
+→ 里程碑执行 → 季度金额与财务确认 → FTG 导出。
+
+VMI 行内「附件」支持 PDF、Word、Excel、图片、ZIP，正式版单文件最大 10MB。
+附件桶 vmi-agreements 为私有桶，数据库与 Storage RLS 均按账号隔离。
+
+## 校验记录
+
+- PostgreSQL 17：17 项，覆盖全新安装、重复执行、真实 v1.1 升级、账号隔离、
+  复合外键、财务字段保护、Storage RLS。
+- 无头 Chrome：12 项，覆盖空白注册、看板编辑、固定操作列、+SC、里程碑完成、
+  Milkrun 到货、财务确认、VMI 实际上传/下载、第二账号隔离、完整演示。
+
+详细说明见 guide.html。

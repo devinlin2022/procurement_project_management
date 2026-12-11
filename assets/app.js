@@ -1,5 +1,5 @@
 /* =====================================================================
- * 降本项目管理系统  前端应用  v1.0
+ * 降本项目管理系统  前端应用  v2.0
  * 结构：CR 项目 → 物料 → 物料×供应商 → Should Cost / Milkrun / VMI
  * 两种运行模式：
  *   live — index.html（数据存 Supabase，需登录；配置见 supabase-config.js）
@@ -71,7 +71,7 @@
     '23514': '取值不合法：请检查下拉选项和数值范围',
     '42501': '没有权限执行此操作',
     '42P01': '数据表不存在：请先在 Supabase SQL Editor 执行建表脚本',
-    'PGRST204': '数据库缺少该字段：请重新执行建表脚本',
+    'PGRST204': '数据库版本过旧：请在 Supabase SQL Editor 执行 downloads/CostReduction_Upgrade_v2.sql，然后刷新页面',
     'PGRST205': '数据表不存在：请先执行建表脚本，再到 Supabase Settings → API 点 Reload schema',
     'PGRST116': '记录不存在或已被删除，请刷新页面',
     'user_already_exists': '该邮箱已经注册过，请直接登录（或换一个邮箱）',
@@ -145,6 +145,15 @@
     return { total: total, done: done, overdue: overdue };
   }
   function msRate(p) { var s = msStats(p.code); return s.total ? s.done / s.total : null; }
+  function milkStatus(r) {
+    if (!r.plan_arrival) return '未排期';
+    if (!r.actual_arrival) return '未到';
+    return new Date(r.actual_arrival) <= new Date(r.plan_arrival) ? '准点' : '延误';
+  }
+  function vmiLevel(r) {
+    if (num(r.current_stock) == null || num(r.stock_min) == null || num(r.stock_max) == null) return '';
+    return num(r.current_stock) < num(r.stock_min) ? '低于下限' : (num(r.current_stock) > num(r.stock_max) ? '高于上限' : '正常');
+  }
   function health(p) {
     var s = msStats(p.code), rate = s.total ? s.done / s.total : null;
     if (s.overdue > 0) return '红';
@@ -247,7 +256,7 @@
         { key: 'plan_arrival', label: '计划到货', type: 'datetime', width: 140 },
         { key: 'actual_arrival', label: '实际到货', type: 'datetime', width: 140 },
         { key: 'late_hours', label: '延迟(小时)', type: 'number', computed: true, width: 80, compute: function (r) { return (r.plan_arrival && r.actual_arrival) ? Math.round((new Date(r.actual_arrival) - new Date(r.plan_arrival)) / 360000) / 10 : null; } },
-        { key: 'ontime', label: '准点状态', type: 'text', computed: true, width: 80, cls: 'st', compute: function (r) { if (!r.plan_arrival) return '未排期'; if (!r.actual_arrival) return '未到'; return new Date(r.actual_arrival) <= new Date(r.plan_arrival) ? '准点' : '延误'; } },
+        { key: 'ontime', label: '准点状态', type: 'text', computed: true, width: 80, cls: 'st', compute: milkStatus },
         { key: 'stops', label: '停靠供应商数', type: 'number', width: 90 },
         { key: 'target_cost', label: '车次目标成本', type: 'price', width: 100 },
         { key: 'actual_cost', label: '车次实际成本', type: 'price', width: 100 },
@@ -270,9 +279,10 @@
         { key: 'stock_max', label: '最高库存', type: 'number', width: 90 },
         { key: 'target_days', label: '目标覆盖天数', type: 'number', width: 100 },
         { key: 'current_stock', label: '当前寄售库存', type: 'number', width: 110 },
-        { key: 'level', label: '水位状态', type: 'text', computed: true, width: 90, cls: 'st', compute: function (r) { if (num(r.current_stock) == null || num(r.stock_min) == null || num(r.stock_max) == null) return ''; return num(r.current_stock) < num(r.stock_min) ? '低于下限' : (num(r.current_stock) > num(r.stock_max) ? '高于上限' : '正常'); } },
+        { key: 'level', label: '水位状态', type: 'text', computed: true, width: 90, cls: 'st', compute: vmiLevel },
         { key: 'expire_date', label: '协议到期日', type: 'date', width: 100 },
         { key: 'owner', label: '负责人', type: 'text', width: 80 },
+        { key: 'attachment_name', label: '协议附件', type: 'text', computed: true, width: 190, compute: function (r) { return r.attachment_name || ''; } },
         { key: 'note', label: '备注', type: 'textarea', width: 160 }
       ]
     },
@@ -306,7 +316,7 @@
       ]
     },
     suppliers: {
-      label: '供应商', pk: 'code', desc: '供应商主数据，跨项目共享。编码建议与 SAP 供应商编码一致。',
+      label: '供应商', pk: 'code', desc: '当前账号的供应商主数据，可在本账号的不同项目间复用。编码建议与 SAP 供应商编码一致。',
       cols: [
         { key: 'code', label: '供应商编码', type: 'text', required: true, width: 120, placeholder: 'SUP-001' },
         { key: 'name', label: '供应商名称', type: 'text', required: true, width: 220 },
@@ -346,7 +356,7 @@
   function afterLoad() { buildCtx(Store.cache); }
 
   var DemoStore = {
-    key: 'cr_demo_db_v1',
+    key: 'cr_demo_db_v2',
     init: function () {
       var raw = null;
       try { raw = localStorage.getItem(this.key); } catch (e) {}
@@ -402,7 +412,14 @@
     },
     load: function () {
       return Promise.all(DATA_TABLES.map(function (t) {
-        return Store.sb.from(t).select('*').then(function (r) { if (r.error) throw new Error(TABLES[t].label + '：' + r.error.message); return r.data || []; });
+        // 显式请求 v2 字段：旧库会在加载时给出明确升级提示，而不是保存附件时才失败。
+        var selection = '*';
+        if (t !== 'profiles' && t !== 'dict_entries') selection += ',owner_id';
+        if (t === 'vmi_agreements') selection += ',attachment_path,attachment_name,attachment_size,attachment_type,attachment_uploaded_at';
+        return Store.sb.from(t).select(selection).then(function (r) {
+          if (r.error) { r.error.message = TABLES[t].label + '：' + r.error.message; throw r.error; }
+          return r.data || [];
+        });
       })).then(function (arr) {
         var cache = {};
         DATA_TABLES.forEach(function (t, i) { cache[t] = arr[i]; });
@@ -484,10 +501,69 @@
     if (t === 'savings_periods') return Store.can('edit') || Store.can('confirm');
     return Store.can('edit');
   }
+  function canInsert(t) {
+    if (t === 'savings_periods') return Store.can('edit');
+    return canWrite(t);
+  }
+  function actionButton(label, fn, kind, title) {
+    return h('button', { type: 'button', class: 'op-btn ' + (kind || ''), title: title || null, onclick: fn }, label);
+  }
+  function quickUpdate(tname, row, patch, onDone, message) {
+    var payload = {}; payload[TABLES[tname].pk] = row[TABLES[tname].pk];
+    Object.assign(payload, patch);
+    DS.upsert(tname, payload).then(function () { if (onDone) onDone(); toast(message || '已更新'); }).catch(err);
+  }
+  function removeRow(tname, row, onDone) {
+    var T = TABLES[tname], label = row[T.pk] + (row.name ? ' ' + row.name : '');
+    if (!confirm('确认删除「' + label + '」？此操作不可恢复。')) return;
+    DS.remove(tname, row[T.pk]).then(function () {
+      if (MODE === 'live' && tname === 'vmi_agreements' && row.attachment_path) return Store.sb.storage.from('vmi-agreements').remove([row.attachment_path]).then(function () {});
+    }).then(function () { if (onDone) onDone(); toast('已删除'); }).catch(err);
+  }
+  function rowOps(tname, r, onDone) {
+    var ops = h('td', { class: 'ops' });
+    if (canWrite(tname)) ops.appendChild(actionButton('编辑', function () { openForm(tname, r, onDone); }));
+    if (tname === 'milestones' && canWrite(tname)) {
+      ops.appendChild(actionButton(r.actual_date ? '重开' : '完成', function () {
+        quickUpdate(tname, r, { actual_date: r.actual_date ? null : today() }, onDone, r.actual_date ? '里程碑已重开' : '里程碑已完成');
+      }, r.actual_date ? '' : 'good'));
+    }
+    if (tname === 'milkrun_batches' && canWrite(tname) && !r.actual_arrival) {
+      ops.appendChild(actionButton('到货', function () { quickUpdate(tname, r, { actual_arrival: new Date().toISOString() }, onDone, '已登记实际到货时间'); }, 'good'));
+    }
+    if (tname === 'savings_periods' && Store.can('confirm') && !r.confirmed_date) {
+      ops.appendChild(actionButton('财务确认', function () {
+        if (!confirm('确认该季度 Implemented 金额及财务信息？')) return;
+        quickUpdate(tname, r, { confirmed_by: Store.me.name || Store.me.email, confirmed_date: today() }, onDone, '财务确认已完成');
+      }, 'good'));
+    }
+    if (tname === 'vmi_agreements' && canWrite(tname)) ops.appendChild(actionButton('附件', function () { openVmiAttachment(r, onDone); }));
+    if (tname === 'material_suppliers' && canWrite(tname)) {
+      ops.appendChild(actionButton('+SC', function () {
+        var version = 1;
+        (Store.cache.sc_items || []).forEach(function (s) { if (s.link_id === r.id) version = Math.max(version, Number(s.version || 0) + 1); });
+        openForm('sc_items', null, onDone, { link_id: r.id, version: version });
+      }, '', '为此物料×供应商新增 Should Cost 科目'));
+    }
+    if (Store.can('admin')) ops.appendChild(actionButton('删除', function () { removeRow(tname, r, onDone); }, 'danger'));
+    if (!ops.childNodes.length) ops.appendChild(h('span', { class: 'muted' }, '只读'));
+    return ops;
+  }
+  function emptyText(tname) {
+    if (tname === 'cr_projects') return '暂无项目。点击上方「＋ 新增」创建第一个 CR 项目；正式账号不会自动载入演示数据。';
+    if (tname === 'materials') return (Store.cache.cr_projects || []).length ? '暂无物料。点击「＋ 新增」，将物料挂到 CR 项目下。' : '请先创建 CR 项目，再回来添加物料。';
+    if (tname === 'suppliers') return '暂无供应商。点击「＋ 新增」建立本账号的供应商主数据。';
+    if (tname === 'material_suppliers') return '暂无关联。请先准备物料与供应商，再建立「物料 × 供应商」。';
+    if (tname === 'sc_items') return '暂无 Should Cost。可先在「物料供应商」行内点 +SC，或点击「＋ 新增」。';
+    if (tname === 'vmi_agreements') return '暂无 VMI 协议。新增后可上传协议附件并跟踪库存水位。';
+    if (tname === 'milkrun_batches') return '暂无批次。新增计划到货后，可在行内直接登记实际到货。';
+    if (tname === 'milestones') return '暂无里程碑。可先创建项目，再使用「为项目生成四步模板」。';
+    if (tname === 'savings_periods') return '暂无季度金额。请按项目与季度建立 Potential / Firm / Implemented 记录。';
+    return '暂无数据。';
+  }
   function renderTablePage(box, tname, opts) {
     opts = opts || {};
     var T = TABLES[tname];
-    // 每次重绘都从最新缓存取数（保存/删除后表格立即刷新，导出 CSV 也用最新数据）
     function currentRows() {
       var r = (Store.cache[tname] || []).slice();
       if (opts.filter) r = r.filter(opts.filter);
@@ -496,32 +572,26 @@
     }
     var keyword = '';
     var tbody = h('tbody');
-    var tbl = h('table', { class: 'grid' }, [
-      h('thead', null, h('tr', null, T.cols.map(function (c) { return h('th', { style: 'min-width:' + c.width + 'px' }, c.label); }).concat([h('th', { class: 'ops', style: 'width:100px' }, '操作')]))),
-      tbody
-    ]);
+    var headCells = [h('th', { class: 'ops' }, '操作')].concat(T.cols.map(function (c) { return h('th', { style: 'min-width:' + c.width + 'px' }, c.label); }));
+    var tbl = h('table', { class: 'grid' }, [h('thead', null, h('tr', null, headCells)), tbody]);
     var count = h('span', { class: 'muted' }, '');
     function draw() {
       tbody.innerHTML = '';
       var rows = currentRows();
       var list = keyword ? rows.filter(function (r) { return T.cols.some(function (c) { return cellText(c, r).toLowerCase().indexOf(keyword) >= 0; }); }) : rows;
+      if (!list.length) {
+        tbody.appendChild(h('tr', null, h('td', { class: 'empty-cell', colspan: T.cols.length + 1 }, keyword ? '没有符合搜索条件的记录。' : emptyText(tname))));
+      }
       list.forEach(function (r) {
-        var tds = T.cols.map(function (c) {
+        var tds = [rowOps(tname, r, draw)];
+        T.cols.forEach(function (c) {
           var cls = [c.computed ? 'calc' : '', c.cls === 'st' ? statusClass(cellValue(c, r)) : '', c.cls === 'health' ? 'health ' + statusClass(cellValue(c, r)) : '', c.type === 'textarea' ? 'wrap' : '', c.type === 'money' || c.type === 'number' || c.type === 'price' || c.type === 'pct' ? 'r' : ''].filter(Boolean).join(' ');
-          var td = h('td', { class: cls }, cellText(c, r) || ' ');
-          return td;
+          var td = h('td', { class: cls });
+          if (tname === 'vmi_agreements' && c.key === 'attachment_name' && r.attachment_path) {
+            td.appendChild(actionButton('下载 ' + (r.attachment_name || '协议附件'), function () { downloadVmiAttachment(r); }, 'file-link'));
+          } else td.appendChild(document.createTextNode(cellText(c, r) || ' '));
+          tds.push(td);
         });
-        var ops = h('td', { class: 'ops' });
-        if (canWrite(tname)) ops.appendChild(h('a', { href: '#', onclick: function (e) { e.preventDefault(); openForm(tname, r, draw); } }, '编辑'));
-        if (Store.can('admin')) {
-          ops.appendChild(h('span', { class: 'muted' }, ' '));
-          ops.appendChild(h('a', { class: 'danger', href: '#', onclick: function (e) {
-            e.preventDefault();
-            var label = r[T.pk] + (r.name ? ' ' + r.name : '');
-            if (confirm('确认删除「' + label + '」？此操作不可恢复。')) DS.remove(tname, r[T.pk]).then(draw).catch(err);
-          } }, '删除'));
-        }
-        tds.push(ops);
         tbody.appendChild(h('tr', null, tds));
       });
       count.textContent = '共 ' + list.length + ' 行';
@@ -531,10 +601,10 @@
       h('input', { type: 'search', placeholder: '搜索…', oninput: function () { keyword = this.value.trim().toLowerCase(); draw(); } }),
       count, h('span', { class: 'spacer' })
     ]);
-    if (canWrite(tname)) toolbar.appendChild(h('button', { class: 'primary', onclick: function () { openForm(tname, null, draw); } }, '＋ 新增'));
+    if (canInsert(tname)) toolbar.appendChild(h('button', { class: 'primary', onclick: function () { openForm(tname, null, draw); } }, '＋ 新增'));
     toolbar.appendChild(h('button', { onclick: function () { csvDownload(T.label + '.csv', csvRows(tname, currentRows())); } }, '导出 CSV'));
     if (tname === 'savings_periods') toolbar.appendChild(h('button', { onclick: function () { csvDownload('FTG_export.csv', ftgExport()); } }, '导出 FTG 格式'));
-    if (tname === 'milestones') toolbar.appendChild(h('button', { onclick: addMilestoneTemplate }, '为项目生成四步模板'));
+    if (tname === 'milestones' && canInsert(tname)) toolbar.appendChild(h('button', { onclick: addMilestoneTemplate, disabled: (Store.cache.cr_projects || []).length ? null : '' }, '为项目生成四步模板'));
     box.appendChild(toolbar);
     box.appendChild(h('div', { class: 'grid-wrap' }, tbl));
     draw();
@@ -556,9 +626,9 @@
     var modal = openModal(h('div', null, [h('h2', null, '选择项目'), h('p', { class: 'desc' }, '将生成 4 条里程碑：方案确认 → 供应商/方案落地 → 试样或小批验证 → 财务确认闭环'), h('label', { class: 'field' }, ['项目', sel]), h('div', { class: 'modal-foot' }, [h('button', { onclick: function () { modal.close(); } }, '取消'), go])]));
   }
 
-  function openForm(tname, row, onDone) {
+  function openForm(tname, row, onDone, defaults) {
     var T = TABLES[tname], isNew = !row;
-    row = row ? Object.assign({}, row) : {};
+    row = Object.assign({}, defaults || {}, row || {});
     var hidePk = isNew && T.pk === 'id' && tname !== 'materials' && tname !== 'material_suppliers' && tname !== 'milkrun_batches' && tname !== 'vmi_agreements';
     var fields = {};
     var body = h('div', { class: 'form' });
@@ -617,6 +687,89 @@
     if (first) first.focus();
   }
 
+  /* ---------------- VMI 协议附件（私有存储 / 演示本地文件） ---------------- */
+  var ATTACH_EXT = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'png', 'jpg', 'jpeg', 'zip'];
+  function saveBlob(blob, filename) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = filename || 'VMI协议附件'; a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1500);
+  }
+  function validateAttachment(file) {
+    if (!file) return '请选择要上传的协议文件';
+    var ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (ATTACH_EXT.indexOf(ext) < 0) return '仅支持 PDF、Word、Excel、图片或 ZIP 文件';
+    var limit = MODE === 'demo' ? 2 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (file.size > limit) return '文件过大：' + (MODE === 'demo' ? '演示模式限 2MB' : '正式版限 10MB');
+    return '';
+  }
+  function openVmiAttachment(agreement, onDone) {
+    var input = h('input', { type: 'file', accept: '.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.zip' });
+    var current = h('div', { class: 'attachment-current' }, agreement.attachment_path ? '当前附件：' + (agreement.attachment_name || '协议文件') : '当前尚未上传附件');
+    var uploadBtn = h('button', { class: 'primary' }, agreement.attachment_path ? '上传并替换' : '上传附件');
+    var downloadBtn = actionButton('下载当前附件', function () { downloadVmiAttachment(agreement); });
+    var removeBtn = actionButton('移除附件', function () {
+      if (!confirm('确认移除该协议附件？协议记录会保留。')) return;
+      var payload = { id: agreement.id, attachment_path: null, attachment_name: null, attachment_size: null, attachment_type: null, attachment_uploaded_at: null };
+      if (MODE === 'demo') payload.attachment_data = null;
+      DS.upsert('vmi_agreements', payload).then(function () {
+        if (MODE === 'live' && agreement.attachment_path) return Store.sb.storage.from('vmi-agreements').remove([agreement.attachment_path]).then(function () {});
+      }).then(function () { modal.close(); if (onDone) onDone(); toast('附件已移除'); }).catch(err);
+    }, 'danger');
+    uploadBtn.addEventListener('click', function () {
+      var file = input.files && input.files[0], problem = validateAttachment(file);
+      if (problem) { toast(problem, 'err'); return; }
+      uploadBtn.disabled = true;
+      var oldPath = agreement.attachment_path;
+      var safeName = file.name.replace(/[\\/:*?"<>|]/g, '_');
+      var path = Store.me.id + '/' + agreement.id + '/' + uid('vmi') + '.' + safeName.split('.').pop().toLowerCase();
+      var uploadPromise;
+      if (MODE === 'demo') {
+        uploadPromise = new Promise(function (resolve, reject) {
+          var reader = new FileReader();
+          reader.onload = function () { resolve({ path: 'demo/' + agreement.id + '/' + safeName, data: reader.result }); };
+          reader.onerror = function () { reject(new Error('读取文件失败')); };
+          reader.readAsDataURL(file);
+        });
+      } else {
+        uploadPromise = Store.sb.storage.from('vmi-agreements').upload(path, file, { upsert: false, contentType: file.type || 'application/octet-stream' }).then(function (r) {
+          if (r.error) throw r.error;
+          return { path: path, data: null };
+        });
+      }
+      uploadPromise.then(function (uploaded) {
+        var payload = { id: agreement.id, attachment_path: uploaded.path, attachment_name: safeName, attachment_size: file.size, attachment_type: file.type || null, attachment_uploaded_at: new Date().toISOString() };
+        if (MODE === 'demo') payload.attachment_data = uploaded.data;
+        return DS.upsert('vmi_agreements', payload).then(function () {
+          if (MODE === 'live' && oldPath && oldPath !== uploaded.path) return Store.sb.storage.from('vmi-agreements').remove([oldPath]).then(function () {});
+        });
+      }).then(function () { modal.close(); if (onDone) onDone(); toast('协议附件已上传'); }).catch(function (e) {
+        uploadBtn.disabled = false;
+        if (MODE === 'live' && path) Store.sb.storage.from('vmi-agreements').remove([path]).then(function () {});
+        err(e);
+      });
+    });
+    var buttons = [h('button', { onclick: function () { modal.close(); } }, '取消')];
+    if (agreement.attachment_path) { buttons.push(downloadBtn); buttons.push(removeBtn); }
+    buttons.push(uploadBtn);
+    var modal = openModal(h('div', null, [
+      h('h2', null, 'VMI 协议附件 · ' + agreement.id), current,
+      h('p', { class: 'desc' }, '正式版保存到 Supabase 私有存储，仅当前账号可上传和下载。单个文件不超过 10MB。'),
+      h('label', { class: 'field' }, [h('span', { class: 'flabel' }, '选择协议文件'), input]),
+      h('div', { class: 'modal-foot' }, buttons)
+    ]));
+  }
+  function downloadVmiAttachment(agreement) {
+    var p;
+    if (MODE === 'demo') {
+      p = agreement.attachment_data ? fetch(agreement.attachment_data).then(function (r) { return r.blob(); }) : Promise.resolve(new Blob([
+        'VMI 寄售协议（演示文件）\n协议：' + agreement.id + '\n供应商：' + supName(agreement.supplier_code) + '\nSAP计划协议号：' + (agreement.sa_number || '未填') + '\n\n此文件由演示模式生成，仅用于展示附件下载流程。'
+      ], { type: 'text/plain;charset=utf-8' }));
+    } else {
+      p = Store.sb.storage.from('vmi-agreements').download(agreement.attachment_path).then(function (r) { if (r.error) throw r.error; return r.data; });
+    }
+    p.then(function (blob) { saveBlob(blob, agreement.attachment_name || agreement.id + '.txt'); toast('附件下载已开始'); }).catch(err);
+  }
+
   function ftgExport() {
     var rows = [['Master Project ID', 'Child Plant', 'Calendar Year/Quarter', 'Status', 'SCR Savings', 'Project', 'Total Pipeline', 'Implemented Saving', 'Firm Saving', 'Potential Saving', 'Project Initiated by', 'Total Annual Spend']];
     (Store.cache.savings_periods || []).forEach(function (r) {
@@ -638,73 +791,98 @@
   }
   function pageDashboard(box) {
     var projs = Store.cache.cr_projects || [], pers = Store.cache.savings_periods || [];
-    var overdueMs = (Store.cache.milestones || []).filter(function (m) { return !m.actual_date && m.plan_date && String(m.plan_date).slice(0, 10) < today(); }).length;
-    var lateBatches = (Store.cache.milkrun_batches || []).filter(function (b) { return TABLES.milkrun_batches.cols[7].compute(b) === '延误'; }).length;
-    var vmiWarn = (Store.cache.vmi_agreements || []).filter(function (v) { var l = TABLES.vmi_agreements.cols[12].compute(v); return l === '低于下限' || l === '高于上限'; }).length;
+    var milestones = Store.cache.milestones || [], batches = Store.cache.milkrun_batches || [];
+    var vmis = Store.cache.vmi_agreements || [], links = Store.cache.material_suppliers || [];
+    var overdueList = milestones.filter(function (m) { return !m.actual_date && m.plan_date && String(m.plan_date).slice(0, 10) < today(); });
+    var lateBatches = batches.filter(function (b) { return milkStatus(b) === '延误'; });
+    var vmiWarnings = vmis.filter(function (v) { return vmiLevel(v) === '低于下限' || vmiLevel(v) === '高于上限'; });
+    var noTarget = links.filter(function (l) { return linkTarget(l.id) == null; });
     var est = 0; Object.keys(C.matSavingByProject).forEach(function (k) { est += C.matSavingByProject[k]; });
-    box.appendChild(h('div', { class: 'page-head' }, [h('h1', null, '看板'), h('p', { class: 'desc' }, '上级查阅入口：KPI 在上，项目进度在中，按降本类型汇总在下。金额单位：元。')]));
+    box.appendChild(h('div', { class: 'page-head' }, [h('h1', null, '看板'), h('p', { class: 'desc' }, MODE === 'demo' ? '完整示例数据，仅用于体验。金额单位：元。' : '当前账号的独立业务看板；正式版不自动载入示例数据。金额单位：元。')]));
     box.appendChild(kpiTable([
-      ['项目总数', fmt.int(projs.length)],
-      ['目标年化降本', fmt.money(sum(projs, function (p) { return p.target_saving; }))],
-      ['当前预计年化降本', fmt.money(est)],
-      ['Implemented', fmt.money(sum(pers, function (r) { return r.implemented; }))],
-      ['Firm', fmt.money(sum(pers, function (r) { return r.firm; }))],
-      ['Potential', fmt.money(sum(pers, function (r) { return r.potential; }))]
+      ['项目总数', fmt.int(projs.length)], ['目标年化降本', fmt.money(sum(projs, function (p) { return p.target_saving; }))],
+      ['当前预计年化降本', fmt.money(est)], ['Implemented', fmt.money(sum(pers, function (r) { return r.implemented; }))],
+      ['Firm', fmt.money(sum(pers, function (r) { return r.firm; }))], ['Potential', fmt.money(sum(pers, function (r) { return r.potential; }))]
     ]));
     box.appendChild(kpiTable([
-      ['逾期里程碑', fmt.int(overdueMs), overdueMs ? 'bad' : ''],
-      ['延误批次', fmt.int(lateBatches), lateBatches ? 'bad' : ''],
-      ['VMI 库存预警', fmt.int(vmiWarn), vmiWarn ? 'warn' : ''],
+      ['逾期里程碑', fmt.int(overdueList.length), overdueList.length ? 'bad' : ''], ['延误批次', fmt.int(lateBatches.length), lateBatches.length ? 'bad' : ''],
+      ['VMI 库存预警', fmt.int(vmiWarnings.length), vmiWarnings.length ? 'warn' : ''],
       ['在办项目', fmt.int(projs.filter(function (p) { return p.status !== 'Implemented' && p.status !== 'Closed' && p.status !== 'Dropped'; }).length)],
-      ['未填负责人', fmt.int(projs.filter(function (p) { return !p.owner; }).length), ''],
-      ['未填计划完成', fmt.int(projs.filter(function (p) { return !p.due_date && p.status !== 'Implemented' && p.status !== 'Closed'; }).length), '']
+      ['未填负责人', fmt.int(projs.filter(function (p) { return !p.owner; }).length)],
+      ['未填计划完成', fmt.int(projs.filter(function (p) { return !p.due_date && p.status !== 'Implemented' && p.status !== 'Closed'; }).length)]
     ]));
-    box.appendChild(h('h2', { class: 'sub' }, '项目进度'));
+    if (!projs.length) {
+      var startBtn = canInsert('cr_projects') ? h('button', { class: 'primary', onclick: function () { openForm('cr_projects', null, render); } }, '＋ 新建第一个 CR 项目') : null;
+      box.appendChild(h('div', { class: 'empty-panel' }, [
+        h('h2', null, '从第一个 CR 项目开始'),
+        h('p', null, '当前账号没有业务数据。这里不会继承其他账号或演示页的数据。'),
+        h('ol', { class: 'startup-steps' }, [
+          h('li', null, '创建 CR 项目，填写降本类型、策略、负责人和计划日期。'),
+          h('li', null, '添加物料与供应商，再建立「物料 × 供应商」关联。'),
+          h('li', null, '按需要录入 Should Cost、Milkrun、VMI 与协议附件。'),
+          h('li', null, '生成里程碑模板，按季度跟踪三态金额并完成财务确认。')
+        ]), startBtn,
+        MODE === 'live' ? h('a', { class: 'btn-link', href: 'demo.html' }, '去演示页查看完整示例') : null
+      ]));
+      return;
+    }
+
+    box.appendChild(h('h2', { class: 'sub' }, '项目进度（可直接编辑）'));
     var tb = h('tbody');
-    var sorted = projs.slice().sort(function (a, b) { return (a.code > b.code ? 1 : -1); });
+    var sorted = projs.slice().sort(function (a, b) { return a.code > b.code ? 1 : -1; });
     sorted.forEach(function (p) {
       var st = msStats(p.code);
-      tb.appendChild(h('tr', null, [
+      tb.appendChild(h('tr', null, [rowOps('cr_projects', p, render),
         h('td', null, h('a', { href: '#/cr_projects', onclick: function (e) { e.preventDefault(); location.hash = '#/cr_projects'; render(); } }, p.code)),
-        h('td', null, p.name), h('td', null, p.category || ' '),
-        h('td', null, p.owner || h('span', { class: 'muted' }, '未填')),
-        h('td', { class: statusClass(p.status) }, p.status),
-        h('td', null, fmt.date(p.due_date) || ' '),
-        h('td', { class: 'r' }, fmt.money(p.target_saving)),
-        h('td', { class: 'r' }, fmt.money(C.matSavingByProject[p.code] || 0)),
-        h('td', { class: 'r' }, fmt.pct(msRate(p)) || ' '),
-        h('td', { class: 'r' + (st.overdue ? ' st-bad' : '') }, st.overdue ? String(st.overdue) : '0'),
+        h('td', null, p.name), h('td', null, p.category || ' '), h('td', null, p.owner || h('span', { class: 'muted' }, '未填')),
+        h('td', { class: statusClass(p.status) }, p.status), h('td', null, fmt.date(p.due_date) || ' '),
+        h('td', { class: 'r' }, fmt.money(p.target_saving)), h('td', { class: 'r' }, fmt.money(C.matSavingByProject[p.code] || 0)),
+        h('td', { class: 'r' }, fmt.pct(msRate(p)) || ' '), h('td', { class: 'r' + (st.overdue ? ' st-bad' : '') }, String(st.overdue)),
         h('td', { class: 'health ' + statusClass(health(p)) }, health(p))
       ]));
     });
     box.appendChild(h('div', { class: 'grid-wrap' }, h('table', { class: 'grid' }, [
-      h('thead', null, h('tr', null, ['CR编号', '项目名称', '降本类型', '负责人', '状态', '计划完成', '目标年化降本', '当前预计年化降本', '里程碑完成率', '逾期', '健康灯'].map(function (x) { return h('th', null, x); }))), tb
+      h('thead', null, h('tr', null, [h('th', { class: 'ops' }, '操作')].concat(['CR编号', '项目名称', '降本类型', '负责人', '状态', '计划完成', '目标年化降本', '当前预计年化降本', '里程碑完成率', '逾期', '健康灯'].map(function (x) { return h('th', null, x); })))), tb
     ])));
+
+    var todos = [];
+    projs.forEach(function (p) {
+      if (!p.owner || (!p.due_date && p.status !== 'Implemented' && p.status !== 'Closed')) todos.push({ level: '待完善', text: p.code + ' 缺少' + (!p.owner ? '负责人' : '计划完成日期'), action: function () { openForm('cr_projects', p, render); }, label: '补充' });
+    });
+    overdueList.forEach(function (m) {
+      todos.push({ level: '逾期', text: m.project_code + ' · ' + m.name + '（计划 ' + fmt.date(m.plan_date) + '）', action: function () { quickUpdate('milestones', m, { actual_date: today() }, render, '里程碑已完成'); }, label: '完成' });
+    });
+    batches.forEach(function (b) {
+      if (!b.actual_arrival) todos.push({ level: milkStatus(b) === '未到' ? '跟进' : '待办', text: 'Milkrun ' + b.id + ' 尚未登记到货', action: function () { quickUpdate('milkrun_batches', b, { actual_arrival: new Date().toISOString() }, render, '已登记实际到货时间'); }, label: '到货' });
+    });
+    lateBatches.forEach(function (b) { todos.push({ level: '延误', text: 'Milkrun ' + b.id + ' 已延误，请补充原因与成本', action: function () { openForm('milkrun_batches', b, render); }, label: '处理' }); });
+    vmiWarnings.forEach(function (v) { todos.push({ level: '预警', text: 'VMI ' + v.id + ' ' + vmiLevel(v), action: function () { openForm('vmi_agreements', v, render); }, label: '调整' }); });
+    noTarget.forEach(function (l) { todos.push({ level: '测算', text: l.id + ' 尚无 Should Cost', action: function () { openForm('sc_items', null, render, { link_id: l.id, version: 1 }); }, label: '+SC' }); });
+    pers.forEach(function (s) {
+      if (num(s.implemented) > 0 && !s.confirmed_date && Store.can('confirm')) todos.push({ level: '财务', text: s.project_code + ' ' + s.year_quarter + ' 待财务确认', action: function () { quickUpdate('savings_periods', s, { confirmed_by: Store.me.name || Store.me.email, confirmed_date: today() }, render, '财务确认已完成'); }, label: '确认' });
+    });
+    box.appendChild(h('h2', { class: 'sub' }, '待办与异常（' + todos.length + '）'));
+    if (!todos.length) box.appendChild(h('div', { class: 'empty-panel compact' }, '暂无待办。项目责任信息、执行进度与财务确认均已完成。'));
+    else {
+      var todoBody = h('tbody');
+      todos.slice(0, 30).forEach(function (item) {
+        todoBody.appendChild(h('tr', null, [h('td', null, h('span', { class: 'todo-level' }, item.level)), h('td', { class: 'wrap' }, item.text), h('td', null, actionButton(item.label, item.action, 'good'))]));
+      });
+      box.appendChild(h('div', { class: 'grid-wrap' }, h('table', { class: 'grid narrow todo-table' }, [h('thead', null, h('tr', null, ['类型', '事项', '快捷处理'].map(function (x) { return h('th', null, x); }))), todoBody])));
+      if (todos.length > 30) box.appendChild(h('p', { class: 'desc' }, '仅显示前 30 项，其余请进入对应模块处理。'));
+    }
+
     box.appendChild(h('h2', { class: 'sub' }, '按降本类型汇总'));
     var cats = {}, sumT = 0, sumE = 0;
     sorted.forEach(function (p) {
-      var k = p.category || '未分类';
-      cats[k] = cats[k] || { n: 0, target: 0, est: 0 };
+      var k = p.category || '未分类'; cats[k] = cats[k] || { n: 0, target: 0, est: 0 };
       cats[k].n++; cats[k].target += num(p.target_saving) || 0; cats[k].est += C.matSavingByProject[p.code] || 0;
     });
     Object.keys(cats).forEach(function (k) { sumT += cats[k].target; sumE += cats[k].est; });
     var cb = h('tbody');
-    Object.keys(cats).sort().forEach(function (k) {
-      cb.appendChild(h('tr', null, [h('td', null, k), h('td', { class: 'r' }, String(cats[k].n)), h('td', { class: 'r' }, fmt.money(cats[k].target)), h('td', { class: 'r' }, fmt.money(cats[k].est)), h('td', { class: 'r' }, fmt.pct(sumE ? cats[k].est / sumE : null))]));
-    });
+    Object.keys(cats).sort().forEach(function (k) { cb.appendChild(h('tr', null, [h('td', null, k), h('td', { class: 'r' }, String(cats[k].n)), h('td', { class: 'r' }, fmt.money(cats[k].target)), h('td', { class: 'r' }, fmt.money(cats[k].est)), h('td', { class: 'r' }, fmt.pct(sumE ? cats[k].est / sumE : null))])); });
     cb.appendChild(h('tr', { class: 'sum' }, [h('td', null, '合计'), h('td', { class: 'r' }, String(sorted.length)), h('td', { class: 'r' }, fmt.money(sumT)), h('td', { class: 'r' }, fmt.money(sumE)), h('td', { class: 'r' }, '100.0%')]));
-    box.appendChild(h('div', { class: 'grid-wrap' }, h('table', { class: 'grid narrow' }, [
-      h('thead', null, h('tr', null, ['降本类型', '项目数', '目标年化降本', '当前预计年化降本', '贡献占比'].map(function (x) { return h('th', null, x); }))), cb
-    ])));
-    box.appendChild(h('h2', { class: 'sub' }, '执行层提醒'));
-    var tips = [];
-    if (overdueMs) tips.push('有 ' + overdueMs + ' 个里程碑已逾期，见「里程碑」页（红色状态）。');
-    if (lateBatches) tips.push('有 ' + lateBatches + ' 个 Milkrun 批次延误，见「Milkrun 批次」页。');
-    if (vmiWarn) tips.push('有 ' + vmiWarn + ' 份 VMI 协议库存超出约定水位，见「VMI 协议」页。');
-    var noTarget = (Store.cache.material_suppliers || []).filter(function (l) { return linkTarget(l.id) == null; }).length;
-    if (noTarget) tips.push('有 ' + noTarget + ' 个物料×供应商关联尚无 Should Cost 测算，目标价暂为空。');
-    if (!tips.length) tips.push('暂无异常。');
-    box.appendChild(h('ul', { class: 'tips' }, tips.map(function (t) { return h('li', null, t); })));
+    box.appendChild(h('div', { class: 'grid-wrap' }, h('table', { class: 'grid narrow' }, [h('thead', null, h('tr', null, ['降本类型', '项目数', '目标年化降本', '当前预计年化降本', '贡献占比'].map(function (x) { return h('th', null, x); }))), cb])));
   }
 
   function pageSc(box) {
@@ -764,7 +942,7 @@
     signupBtn.addEventListener('click', function () { run(signupBtn, SupaStore.signUp(email.value.trim(), pw.value, name.value.trim())); });
     app.appendChild(h('div', { class: 'login-wrap' }, h('div', { class: 'login-card' }, [
       h('h1', null, '降本项目管理系统'),
-      h('p', { class: 'desc' }, '使用 Supabase 邮箱账号登录。第一个注册的账号自动成为管理员。'),
+      h('p', { class: 'desc' }, '使用 Supabase 邮箱账号登录。每个账号拥有独立、空白的业务数据空间；第一个注册账号自动成为管理员。'),
       h('label', { class: 'field' }, [h('span', { class: 'flabel' }, '邮箱'), email]),
       h('label', { class: 'field' }, [h('span', { class: 'flabel' }, '密码'), pw]),
       h('label', { class: 'field' }, [h('span', { class: 'flabel' }, '姓名'), name]),
@@ -777,16 +955,18 @@
   /* ---------------- 路由与框架 ---------------- */
   var NAV = [['dashboard', '看板'], ['cr_projects', '项目主表'], ['materials', '物料表'], ['material_suppliers', '物料供应商'], ['sc', 'Should Cost'], ['milkrun_batches', 'Milkrun 批次'], ['vmi_agreements', 'VMI 协议'], ['milestones', '里程碑'], ['savings_periods', '季度金额'], ['admin', '字典与用户']];
   var ROLE_LABEL = { admin: '管理员', editor: '填报', finance: '财务', viewer: '只读' };
+  var renderedHash = null;
   function render() {
     var app = document.getElementById('app');
+    renderedHash = location.hash;
     app.innerHTML = '';
     if (MODE === 'live' && !Store.ready) { renderLogin(app); return; }
     var hash = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
     var nav = Store.can('admin') ? NAV : NAV.filter(function (n) { return n[0] !== 'admin'; });
     var box = h('div', { class: 'page' });
     var topbar = h('div', { class: 'topbar' }, [
-      h('div', { class: 'brand' }, '降本项目管理系统'),
-      MODE === 'demo' ? h('span', { class: 'badge-demo' }, '演示模式') : null,
+      h('div', { class: 'brand' }, '降本项目管理系统'), h('span', { class: 'version' }, 'v2.0'),
+      MODE === 'demo' ? h('span', { class: 'badge-demo' }, '演示模式') : h('span', { class: 'badge-private' }, '账号独立数据'),
       h('span', { class: 'spacer' }),
       h('span', { class: 'muted' }, (Store.me.name || Store.me.email) + ' · ' + (ROLE_LABEL[Store.me.role] || Store.me.role)),
       MODE === 'demo' ? h('button', { onclick: function () { if (confirm('重置为初始演示数据？你在演示模式里的修改会丢失。')) { DemoStore.reset(); render(); toast('演示数据已重置'); } } }, '重置演示数据') : null,
@@ -833,7 +1013,7 @@
       toast(loginErr(e), 'err');      // 表没建 / 配置错 / 网络不通：在登录卡上方直接说明原因
     });
     Store.sb.auth.onAuthStateChange(function (ev) { if (ev && ev.event === 'SIGNED_OUT') { Store.me = null; Store.ready = false; render(); } });
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', function () { if (location.hash !== renderedHash) render(); });
   }
   boot();
 })();
